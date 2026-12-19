@@ -18,7 +18,7 @@ p{color:#ddd5e7;font-size:14px}
 #content .actions{position:static}
 a{color:#ccadff}
 </style>
-<main><h1>Mix <small>by CODEXSAF · 1.1</small></h1>
+<main><h1>Mix <small>by CODEXSAF · 1.2</small></h1>
 <div id="drop">
 <p id="intro">Распакуй архив Spotify. Выбери вместе файлы истории StreamingHistory или Streaming_History_Audio и, если есть, YourLibrary.json. Данные обрабатываются в браузере.</p>
 <label id="choose">Выбрать JSON<input id="files" type="file" accept=".json" multiple></label>
@@ -40,7 +40,7 @@ const makeTrack=r=>{
   if(typeof name!=='string'||typeof band!=='string'||!name||!band)return;
   const id=r.spotify_track_uri||r.track?.uri||r.uri;
   const key=(band+' / '+name).toLowerCase();
-  return {key,name,artists:[{name:band}],uri:id||'spotify:track:local-'+encodeURIComponent(key),
+  return {key,name,artists:[{name:band}],uri:id||'spotify:track:local-'+encodeURIComponent(key),bpm:Number(r.bpm)||null,
     genre:typeof r.genre==='string'?r.genre:null,language:typeof r.language==='string'?r.language:null};
 };
 document.querySelector('#files').onchange=async e=>{

@@ -1,4 +1,4 @@
-// Mix by CODEXSAF 1.1.0
+// Mix by CODEXSAF 1.2.0
 (() => {
   const shuffle = list => {
     const out = [...list];
@@ -40,32 +40,98 @@
     }
     return out;
   }
-  async function pick(likes, search, {n,p,recent,repeat,weight=0,top=false}, blocked,plays=[]) {
-    const pool=recent ? likes : shuffle(likes);
-    const favorites=balance(pool,plays,weight,top);
+  const normalize=s=>String(s||'').trim().toLowerCase();
+  function dna(rows){
+    const counts=new Map();
+    for(const t of rows.filter(valid)) counts.set(artist(t),(counts.get(artist(t))||0)+1);
+    const entries=[...counts].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,30);
+    const sum=entries.reduce((s,x)=>s+x[1],0);
+    return {format:'MixDNA1',artists:entries.map(([a,n])=>[a,+(n/sum).toFixed(6)])};
+  }
+  function compare(a,b){
+    function weights(d){
+      if(d?.format!=='MixDNA1'||!Array.isArray(d.artists)||!d.artists.length||d.artists.length>30)throw Error('Нужен непустой профиль Mix DNA.');
+      const m=new Map();let total=0;
+      for(const row of d.artists){
+        if(!Array.isArray(row)||typeof row[0]!=='string'||!normalize(row[0])||row[0].length>256||!(row[1]>0&&row[1]<=1)||!Number.isFinite(row[1]))throw Error('Повреждён профиль DNA.');
+        const key=normalize(row[0]);if(m.has(key))throw Error('Дубли в профиле DNA.');
+        m.set(key,row[1]);total+=row[1];
+      }
+      return new Map([...m].map(([k,v])=>[k,v/total]));
+    }
+    const x=weights(a),y=weights(b),shared=[...x.keys()].filter(k=>y.has(k));
+    return {percent:Math.round(shared.reduce((s,k)=>s+Math.min(x.get(k),y.get(k)),0)*100),shared};
+  }
+  function earlySkip({elapsed,duration,seek,paused,ended}){
+    return !seek&&!paused&&!ended&&duration>30000&&elapsed>=3000&&elapsed<Math.min(30000,duration*.35);
+  }
+  function smartOrder(items){
+    const pool=shuffle(items),out=[];
+    while(pool.length){
+      const prev=out.at(-1),cost=t=>(prev&&artist(prev)===artist(t)?1000:0)+
+        (prev?.bpm&&t.bpm?Math.abs(t.bpm-prev.bpm):0)+(prev?.genre&&prev.genre===t.genre?0:1);
+      let i=0;for(let j=1;j<pool.length;j++)if(cost(pool[j])<cost(pool[i]))i=j;
+      out.push(pool.splice(i,1)[0]);
+    }
+    return out;
+  }
+  async function pick(likes, search, options, blocked,plays=[]) {
+    const {n,p,recent,repeat,weight=0,top=false,avoid=[],must=[],forgot=false,experiment=0,brain={},ordered=false,roulette=false}=options;
+    const forbidden=new Set(avoid.map(normalize)),required=new Set(must.map(normalize));
+    const skip=t=>forbidden.has(normalize(t.name))||forbidden.has(normalize(t.uri))||forbidden.has(normalize(t.genre||'__'))||t.artists.some(a=>forbidden.has(normalize(a.name)));
+    const learned=t=>brain[t.uri]||{};
+    const artistVotes=new Map();
+    for(const v of Object.values(brain)){
+      if(v.artist)artistVotes.set(v.artist,(artistVotes.get(v.artist)||0)+(v.vote||0)*2+Math.min(3,v.full||0)-Math.max(0,(v.skips||0)-1));
+    }
+    const score=t=>{
+      const v=learned(t);
+      return (v.vote||0)*6+Math.min(4,v.full||0)-Math.max(0,(v.skips||0)-1)*2+Math.max(-2,Math.min(2,(artistVotes.get(artist(t))||0)/4));
+    };
+    const sort=list=>roulette?shuffle(list):list.map(t=>[t,score(t)*(1-experiment/100)+Math.random()*experiment/10])
+      .sort((a,b)=>b[1]-a[1]).map(x=>x[0]);
+    const heard=new Set(plays.map(t=>t.uri));
+    const pool=(recent?likes:shuffle(likes)).filter(t=>!skip(t)&&(!forgot||!heard.has(t.uri)));
+    const favorites=sort(balance(pool,plays,weight,top));
     const artistsByName=new Map();
     for(const t of [...pool,...(weight?plays:[])]) if(!artistsByName.has(artist(t))) artistsByName.set(artist(t),t);
-    const seeds=balance([...artistsByName.values()],plays,weight,top);
+    const seeds=sort(balance([...artistsByName.values()],plays,weight,top));
+    for(const name of required)if(!artistsByName.has(name))seeds.unshift({artists:[{name}]});
     const saved = new Set(likes.map(t=>t.uri));
     const used = new Set(blocked), artists = new Set(), result = [];
     function take(t) {
-      if (!valid(t) || used.has(t.uri) || (!repeat && artists.has(artist(t)))) return;
+      if (!valid(t) || skip(t) || used.has(t.uri) || (!repeat && artists.has(artist(t)))) return;
       result.push(t);
       used.add(t.uri);
       artists.add(artist(t));
     }
+    const target=quota(n,p);
+    if(required.size>n) throw Error('Обязательных артистов больше, чем мест.');
+    for(const key of required){
+      if(forbidden.has(key)) throw Error('Исполнитель в обоих списках: '+key);
+      if(result.length<target) {
+        const t=favorites.find(x=>artist(x)===key&&!used.has(x.uri));
+        if(t)take(t);
+      }
+    }
     for (const t of favorites) {
-      if (result.length===quota(n,p)) break;
+      if (result.length===target) break;
       take(t);
     }
     if (result.length<quota(n,p)) throw Error('Не хватает любимых песен. Уменьши их долю или ослабь фильтры.');
+    for(const key of required)if(!artists.has(key)){
+      if(result.length===n) throw Error('Нет места для '+key+'. Измени пропорции.');
+      const candidates=sort(shuffle(await search(key)).filter(t=>valid(t)&&artist(t)===key&&!saved.has(t.uri)));
+      for(const t of candidates){take(t);if(artists.has(key))break;}
+      if(!artists.has(key)) throw Error('Не нашёл доступный трек: '+key);
+    }
     const seen = new Set(), pools = [];
     for (const seed of seeds) {
       if (result.length===n || seen.size>=Math.min(n,15)) break;
       const key = artist(seed);
       if (seen.has(key) || (!repeat && artists.has(key))) continue;
       seen.add(key);
-      const pool = shuffle(await search(seed.artists[0].name)).filter(t=>valid(t) && artist(t)===key && !saved.has(t.uri));
+      const pool = sort(shuffle(await search(seed.artists[0].name)).filter(t=>valid(t) && artist(t)===key && !saved.has(t.uri))).reverse();
       pools.push(pool);
       for (let i=0;i<2 && pool.length && result.length<n;i++) take(pool.pop());
     }
@@ -76,16 +142,16 @@
         const key = artist(seed);
         if (seen.has(key) || (!repeat && artists.has(key))) continue;
         seen.add(key);
-        for (const t of shuffle(await search(seed.artists[0].name))) {
+        for (const t of sort(shuffle(await search(seed.artists[0].name)).filter(valid))) {
           if (valid(t) && artist(t)===key && !saved.has(t.uri)) take(t);
           if (result.length===n) break;
         }
       }
     }
     if (result.length<n) throw Error('Нашлось '+result.length+' из '+n+'. Уменьши размер или ослабь фильтры.');
-    return shuffle(result);
+    return ordered?smartOrder(result):shuffle(result);
   }
-  if (typeof window==='undefined') {module.exports={pick,quota,balance,summarize};return;}
+  if (typeof window==='undefined') {module.exports={pick,quota,balance,summarize,dna,compare,earlySkip,smartOrder};return;}
   function init() {
     const S=window.Spicetify;
     if (!S?.Topbar?.Button || !S.PopupModal || !S.CosmosAsync || !S.Platform?.LibraryAPI) return setTimeout(init,400);
@@ -94,6 +160,15 @@
     const standalone=S.mixFile;
     const user=()=>S.Platform.UserAPI?.getUser?.()?.username || S.Platform.username;
     const prefix=()=> 'mix.v1.'+(user()||'local');
+    const read=(suffix,fallback={})=>JSON.parse(localStorage.getItem(prefix()+suffix)||'null')??fallback;
+    const write=(suffix,data)=>localStorage.setItem(prefix()+suffix,JSON.stringify(data));
+    function learn(t,field,value){
+      const brain=read('.brain'),v=brain[t.uri]||{};
+      v[field]=value??Math.min(12,(v[field]||0)+1);
+      if(field==='full')v.skips=Math.max(0,(v.skips||0)-1);
+      v.at=Date.now();v.artist=artist(t);brain[t.uri]=v;
+      write('.brain',Object.fromEntries(Object.entries(brain).sort((a,b)=>b[1].at-a[1].at).slice(0,2000)));
+    }
     let sessionLog=[];
     function log(){
       return user()?JSON.parse(localStorage.getItem(prefix()+'.listens')||'[]'):sessionLog;
@@ -124,15 +199,31 @@
     }
     if(!standalone && S.Player?.addEventListener){
       let uri,progress,elapsed=0,done=false,stamp=0;
-      function reset(){ uri=null; }
-      S.Player.addEventListener('songchange',reset);
+      let prev,owner,seek,paused,ended,duration,full;
+      function reset(){ uri=null;prev=null; }
+      S.Player.addEventListener('songchange',()=>{
+        const next=S.Player.data?.item;
+        if(prev&&owner===prefix()&&valid(next)&&next.uri!==uri&&Date.now()-stamp<3500&&
+           localStorage.getItem(owner+'.pause')!=='1'&&earlySkip({elapsed,duration,seek,paused,ended}))learn(prev,'skips');
+        reset();
+      });
       setInterval(async()=>{
-        const t=S.Player.data?.item,now=Date.now(),pos=S.Player.getProgress?.();
+        const item=S.Player.data?.item,meta=item?.metadata;
+        const t=valid(item)?item:{uri:item?.uri,name:meta?.title,artists:[{name:meta?.artist_name,uri:meta?.artist_uri}]};
+        const now=Date.now(),pos=S.Player.getProgress?.();
         if(!valid(t)||!Number.isFinite(pos)) {reset();return;}
-        if(t.uri!==uri || (pos<2000 && progress>30000)){
-          uri=t.uri;elapsed=0;done=false;
+        if(t.uri!==uri || owner!==prefix() || (pos<2000 && progress>30000&&ended)){
+          uri=t.uri;elapsed=0;done=false;prev=t;owner=prefix();
+          duration=S.Player.getDuration?.()||t.duration?.milliseconds||0;
+          seek=pos>4500;ended=false;full=false;
         }else if(S.Player.isPlaying() && pos>progress && pos-progress<5000){
           elapsed+=Math.min(now-stamp,pos-progress);
+        }else if(pos<progress-1000||pos-progress>=5000)seek=true;
+        paused=!S.Player.isPlaying();
+        ended=duration>0&&pos>=duration-3000;
+        if(localStorage.getItem(owner+'.pause')==='1'){reset();return;}
+        if(!full&&duration>0&&elapsed>=duration*.8){
+          full=true;learn(t,'full');
         }
         progress=pos;stamp=now;
         if(done||elapsed<30000||localStorage.getItem(prefix()+'.pause')==='1') return;
@@ -190,6 +281,53 @@
       return r;
     }
     let active=false;
+    const library=async()=>((await S.Platform.LibraryAPI.getTracks({limit:9999999}))?.items||[]).map(t=>t.track||t).filter(t=>valid(t)&&t.isPlayable!==false);
+    async function prepared(opts,feedback=()=>{}){
+      const likes=await library(),history=opts.weight||opts.played||opts.forgot?await readHistory():[];
+      if(!likes.length&&(!opts.weight||quota(opts.n,opts.p)))throw Error('Нет избранного. Выбери «Новые» и «История».');
+      if((opts.weight||opts.played||opts.forgot)&&!history.length)throw Error('Недостаточно истории для этого режима.');
+      const blocked=new Set(opts.history?read('.past',[]):[]);
+      if(opts.played)history.slice(0,50).forEach(t=>blocked.add(t.uri));
+      const played=standalone?standalone.events:log(),meta=new Map(played.map(t=>[t.uri,t]));
+      const genres=new Map(played.filter(t=>t.genre).map(t=>[artist(t),t.genre]));
+      const decorate=t=>({...t,genre:t.genre||meta.get(t.uri)?.genre||genres.get(artist(t)),bpm:t.bpm||meta.get(t.uri)?.bpm});
+      const search=async name=>{
+        feedback(name);
+        if(!standalone)await new Promise(r=>setTimeout(r,220));
+        return (await findTracks(name)).map(decorate);
+      };
+      const brain=read('.brain');
+      const tracks=await pick(likes.map(decorate),search,{...opts,brain},blocked,
+        opts.forgot?[...history,...played]:history.slice(0,100));
+      return {tracks,likes,brain,history};
+    }
+    let refreshing=false;
+    async function scheduled(){
+      const job=read('.job',null),id=prefix();
+      if(!job||standalone||active||refreshing||Date.now()<job.next||job.error)return;
+      refreshing=true;
+      try{
+        const {tracks}=await prepared(job.options);
+        const api=S.Platform.PlaylistAPI;
+        const items=(await api.getContents(job.uri,{limit:500})).items;
+        const same=x=>job.ids.includes(x.uid);
+        const old=items.filter(same).map(t=>({uri:t.uri||t.track?.uri,uid:t.uid}));
+        if(id!==prefix()||read('.job',null)?.next!==job.next)return;
+        if(old.length!==job.ids.length||old.some(x=>!x.uri))throw Error('Плейлист изменён. Автообновление остановлено.');
+        const uris=tracks.map(t=>t.uri);
+        await api.add(job.uri,uris,{before:'start'});
+        const added=(await api.getContents(job.uri,{limit:500})).items.slice(0,uris.length);
+        if(added.length!==uris.length||added.some((t,i)=>!t.uid||same(t)||(t.uri||t.track?.uri)!==uris[i]))throw Error('Проверь добавленные песни. Старые сохранены.');
+        if(id!==prefix()||read('.job',null)?.next!==job.next)return;
+        if(!old.length||old.some(x=>!x.uid)||new Set(old.map(x=>x.uid)).size!==old.length)throw Error('Не удалось проверить прошлую подборку.');
+        await api.remove(job.uri,old);
+        write('.job',{...job,ids:added.map(t=>t.uid),next:Date.now()+job.days*day});
+        write('.past',[...new Set([...read('.past',[]),...uris])]);
+        S.showNotification('Mix · плейлист обновлён');
+      }catch(e){if(id===prefix()&&read('.job',null)?.next===job.next){write('.job',{...job,error:e.message});S.showNotification('Mix · '+e.message,true);}}
+      finally{refreshing=false;}
+    }
+    if(!standalone)setInterval(scheduled,60000);
     function open() {
       if(active) return S.showNotification('Mix уже работает. Дождись завершения.');
       const box=document.createElement('div');
@@ -257,8 +395,26 @@
       .mix-panel .metric:hover{filter:brightness(1.25)}
       .mix-panel .analytics p{font-size:13px;color:#ccc;margin:10px 0}
       @media(prefers-reduced-motion:reduce){.mix-panel *{transition:none!important}}
+      .mix-panel .tools{padding:10px 0}
+      .mix-panel .tools p,.mix-panel details p{font-size:13px;color:#d4cbdf}
+      .mix-panel .tools h3{margin:8px 0 12px;font-size:19px}
+      .mix-panel .tools input,.mix-panel select,.mix-panel textarea{width:100%;border:1px solid #676071;border-radius:10px;background:#282431;color:white;padding:9px;font:inherit;margin:5px 0;resize:vertical}
+      .mix-panel .tools input[type=checkbox]{width:34px;padding:3px}
+      .mix-panel select{width:auto;max-width:100%}
+      .mix-panel .helix{background:linear-gradient(125deg,#332548,#1d1929 55%,#412a2a);border-radius:16px;padding:16px}
+      .mix-panel .helix svg{display:block;width:100%}
+      .mix-panel .helix strong{font-size:20px;overflow-wrap:anywhere}
+      .mix-panel .tabs{position:sticky;top:0;z-index:2;background:#242127;border-radius:12px;padding:3px}
+      .mix-panel .tabs button{padding:8px 4px;min-width:52px;font-size:12px}
+      .mix-panel .vote{padding:4px 8px;flex-shrink:0}
+      .mix-panel li span{flex:1}
+      .mix-panel .actions{position:static}
+      .mix-panel .tools #experiment{appearance:auto;accent-color:var(--lilac);padding:0}
+      .mix-panel summary{cursor:pointer;padding:9px 0;color:var(--lilac)}
+      .mix-panel .tools button{font-size:13px}
       </style>
-      <div class="tabs"><button id="builder" aria-pressed="true">Подбор</button><button id="stats" aria-pressed="false">Аналитика</button></div>
+      <div class="tabs"><button id="builder" aria-pressed="true">Подбор</button><button id="stats">Аналитика</button><button id="dna">DNA</button><button id="prefs">Вкус</button><button id="dj">Толик</button></div>
+      <section class="tools" hidden></section>
       <section class="analytics" hidden></section>
       <section class="editor">
       <div class="deck">
@@ -268,6 +424,7 @@
       <div class="row modes"><button data-p="0">Новые</button><button data-p="30">Микс</button><button data-p="100">Любимые</button></div>
       </div>
       <div class="row size"><strong>Треков</strong><input aria-label="Количество треков" type="range" min="10" max="100" id="n"><b id="total"></b></div>
+      <div class="choices"><button id="spin">Рулетка</button><button id="lost">Забытые любимые</button></div>
       <div class="basis">
       <div class="row"><strong>Основа подбора</strong><small id="count"></small></div>
       <div class="choices"><button data-w="0">Избранное</button><button data-w="100">История</button><button data-w="top">Частые</button><button data-w="70">Смешать</button></div>
@@ -281,8 +438,9 @@
       <div class="row actions"><button id="preview">Подобрать</button><button class="primary" id="save">Создать плейлист</button></div></section>`;
       const $=q=>box.querySelector(q), msg=$('output'), list=$('ol');
       const key=prefix();
-      const settings=JSON.parse(localStorage.getItem(key+'.options')||'{}');
-      const opts={n:30,p:30,history:true,recent:false,repeat:true,played:false,weight:0,top:false,...settings};
+      const defaults={n:30,p:30,history:true,recent:false,repeat:true,played:false,weight:0,top:false,experiment:0,ordered:true,avoid:[],must:[],days:0};
+      const opts={...defaults,...read('.options')};
+      let profile=read('.profile','Основной');
       let tracks=null, pending=null;
       let days=7,metric='artist',cached;
       const history=()=>cached ||=readHistory().then(rows=>{
@@ -341,14 +499,98 @@
           $('.metrics').append(row);
         });
       }
-      function switchTab(stats){
-        $('.editor').hidden=stats;$('.analytics').hidden=!stats;
-        $('#builder').setAttribute('aria-pressed',!stats);$('#stats').setAttribute('aria-pressed',stats);
-        if(stats) analytics();
+      const tools=$('.tools');
+      function preferences(){
+        tools.innerHTML=`<h3>Мои настройки</h3><div class="row">Профиль<select id="profile"><option>Основной</option><option>Работа</option><option>Отдых</option><option>Вечеринка</option></select></div>
+        <div class="row">Эксперименты <b id="percent"></b></div><input id="experiment" aria-label="Эксперименты" type="range" min="0" max="100">
+        <p>Чем выше, тем меньше влияют твои оценки и привычный порядок артистов.</p>
+        <label><input id="ordered" type="checkbox">Плавный порядок песен</label>
+        <p>Разношу повторы артистов, сближаю жанры и темп, когда они известны.</p>
+        <strong>Обязательные исполнители</strong><textarea id="must" rows="2" placeholder="По одному имени на строку"></textarea>
+        <strong>Чёрный список</strong><textarea id="avoid" rows="3" placeholder="Артист, трек, URI или известный жанр"></textarea>
+        <p>Каждое значение с новой строки. Совпадение по полному названию. Чёрный список важнее.</p>
+        <div id="schedule"><strong>Следующий новый плейлист</strong><select id="days"><option value="0">Без расписания</option><option value="1">Каждый день</option><option value="7">Раз в неделю</option><option value="14">Раз в две недели</option></select>
+        <p>Обновление при открытом Spotify заменяет песни Mix в последнем созданном по расписанию плейлисте. Сохраняет добавленные вручную песни. Одно расписание на аккаунт.</p>
+        <p id="job"></p><button id="stop">Остановить расписание</button></div>
+        <p id="learned"></p><button id="forget">Сбросить обучение</button>`;
+        $('#profile').value=profile;
+        $('#profile').onchange=e=>{
+          profile=e.target.value;write('.profile',profile);
+          Object.assign(opts,defaults,read('.preset.'+profile));
+          $('.editor').querySelectorAll('input').forEach(el=>el[el.type==='checkbox'?'checked':'value']=opts[el.id]);
+          update();preferences();
+        };
+        for(const k of ['avoid','must']){
+          const el=$('#'+k);el.value=opts[k].join('\n');
+          el.oninput=()=>{opts[k]=[...new Set(el.value.split('\n').map(normalize).filter(Boolean))];update();};
+        }
+        $('#ordered').checked=opts.ordered;
+        $('#ordered').onchange=e=>{opts.ordered=e.target.checked;update();};
+        $('#experiment').value=opts.experiment;
+        $('#percent').textContent=opts.experiment+'%';
+        $('#experiment').oninput=e=>{opts.experiment=+e.target.value;$('#percent').textContent=opts.experiment+'%';update();};
+        $('#schedule').hidden=!!standalone;$('#days').value=opts.days;
+        $('#days').onchange=e=>{opts.days=+e.target.value;update();};
+        const job=read('.job',null);
+        $('#stop').hidden=!job;
+        $('#job').textContent=job?(job.error||'Следующее обновление · '+new Date(job.next).toLocaleString('ru')):'';
+        $('#stop').onclick=()=>{write('.job',null);opts.days=0;update();preferences();};
+        const brain=Object.values(read('.brain'));
+        $('#learned').textContent='Ранних пропусков с учётом восстановления: '+brain.reduce((n,x)=>n+(x.skips||0),0)+' · Оценок: '+brain.filter(x=>x.vote).length;
+        $('#forget').onclick=()=>{if($('#forget').textContent==='Подтвердить сброс'){write('.brain',{});preferences();}else $('#forget').textContent='Подтвердить сброс';};
+      }
+      async function renderDNA(){
+        tools.innerHTML='<p>Собираю профиль…</p>';
+        const node=tools.firstChild;
+        const plays=await readHistory();
+        const data=dna(plays.length?plays.slice(0,100):await library());
+        if(!node.isConnected)return;
+        if(!data.artists.length){node.textContent='Для DNA нужны прослушивания или избранное.';return;}
+        tools.innerHTML=`<div class="helix"><small>Music DNA · CODEXSAF</small><svg viewBox="0 0 400 112" aria-label="Музыкальный профиль"></svg><strong></strong><p></p></div>
+        <p>Профиль содержит до 30 имён артистов и их относительные доли. В нём нет логина, названий песен и дат. Скопируй код и передай другу.</p>
+        <textarea id="mine" rows="2" readonly aria-label="Мой код"></textarea><button id="copy">Выделить код</button>
+        <h3>Совместимость</h3><textarea id="friend" rows="2" placeholder="Вставь код друга"></textarea><button class="primary" id="compare">Сравнить</button><output id="resultDNA"></output>
+        <p>Складываю меньшую из двух долей каждого общего артиста. 100% означает совпадение распределений, 0% — общих артистов нет.</p><div id="ranks"></div>`;
+        const rows=data.artists,svg=$('.helix svg');
+        const seed=Array.from(JSON.stringify(rows)).reduce((h,c)=>(h*31+c.charCodeAt(0))>>>0,7);
+        for(let i=0;i<42;i++){
+          const x=8+i*9.35,y=36*Math.sin(i*.32+(seed%13))*(.6+rows[i%rows.length][1]*.6),a=56-y,b=56+y;
+          svg.insertAdjacentHTML('beforeend','<path stroke="#b19cce" stroke-width="2" opacity=".6" d="M'+x+' '+a+'V'+b+'"/><circle fill="#c6a9ff" r="3.7" cx="'+x+'" cy="'+a+'"/><circle fill="#ffae87" r="3.7" cx="'+x+'" cy="'+b+'"/>');
+        }
+        $('.helix strong').textContent=rows[0][0]+' · '+Math.round(rows[0][1]*100)+'%';
+        $('.helix p').textContent=(plays.length?'Последние прослушивания · '+Math.min(plays.length,100):'Избранное')+' · Топ '+rows.length;
+        $('#mine').value=JSON.stringify(data);$('#copy').onclick=()=>{$('#mine').select();$('#copy').textContent='Скопируй через Ctrl+C';};
+        $('#compare').onclick=()=>{
+          try{
+            const str=$('#friend').value;if(str.length>18000)throw Error();
+            const result=compare(data,JSON.parse(str));
+            $('#resultDNA').textContent=result.percent+'% · Общих артистов: '+result.shared.length+' '+result.shared.slice(0,6).join(', ');
+          }catch{$('#resultDNA').textContent='Проверь код Mix DNA друга.';}
+        };
+        for(const [name,v] of rows){
+          const el=document.createElement('p');el.textContent=name+' · '+(v*100).toFixed(1)+'%';$('#ranks').append(el);
+        }
+      }
+      function dj(){
+        tools.innerHTML=`<div class="helix"><strong>Привет, Толик</strong><p>Голосовой диджей для Spotify в Windows</p></div>
+        <p>Запусти Tolik.cmd из папки Mix. В отдельном окне нажми «Включить микрофон». Скажи «Привет, Толик», затем команду.</p>
+        <p>«Что играет», «Следующая», «Назад», «Пауза», «Продолжай», «Представляй песни», «Тихий режим».</p>
+        <p>Распознавание локальное. Закрытие окна Толика останавливает микрофон.</p>
+        <button id="manual">Открыть инструкцию</button>`;
+        $('#manual').onclick=()=>window.open('https://github.com/CodexSaf/spicetify-mix#толик','_blank','noopener');
+      }
+      function switchTab(tab){
+        $('.editor').hidden=tab!=='builder';$('.analytics').hidden=tab!=='stats';
+        tools.hidden=['builder','stats'].includes(tab);
+        tools.replaceChildren();
+        box.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-pressed',b.id===tab));
+        if(tab==='stats')analytics();
+        if(tab==='dna')renderDNA().catch(()=>tools.textContent='Не удалось прочитать музыкальный профиль.');
+        if(tab==='prefs')preferences();
+        if(tab==='dj')dj();
         box.scrollTop=0;
       }
-      $('#builder').onclick=()=>switchTab(false);
-      $('#stats').onclick=()=>switchTab(true);
+      box.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>switchTab(b.id));
       if(standalone) $('#save').textContent='Скачать список';
       for(let i=0;i<64;i++){
         const bar=document.createElement('i');
@@ -372,6 +614,7 @@
         if(opts.weight||opts.played) history();
         msg.textContent=opts.top?'Приоритет у самых частых исполнителей.':opts.weight?'Учитываю частоту и давность до 100 прослушиваний.':'Новые — песни любимых исполнителей вне избранного.';
         localStorage.setItem(key+'.options',JSON.stringify(opts));
+        write('.preset.'+profile,opts);
       }
       box.querySelectorAll('input').forEach(el=>{
         const flag=el.type==='checkbox';
@@ -403,8 +646,9 @@
           if(changed) msg.textContent='Избранное изменилось. Нажми «Подобрать», чтобы восстановить пропорцию.';
         }catch{}finally{checking=false;}
       },3500);
-      async function run(save){
-        if(active) return;
+      let chosen;
+      async function run(save,mode='mix'){
+        if(active||refreshing) {S.showNotification('Дождись завершения обновления Mix.');return;}
         active=true;
         const controls=$('.editor').querySelectorAll('input,button');
         controls.forEach(el=>el.disabled=true);
@@ -414,28 +658,38 @@
             tracks=null;
             list.replaceChildren();
             msg.textContent='Читаю избранное…';
-            const library=await S.Platform.LibraryAPI.getTracks({limit:9999999});
-            if (!library?.items) throw Error('Не удалось прочитать избранное');
-            const likes=library.items.map(t=>t.track||t).filter(t=>valid(t)&&t.isPlayable!==false);
-            if (!likes.length && (!opts.weight || quota(opts.n,opts.p))) throw Error('В избранном нет доступных песен. Выбери «Новые» и «История».');
-            const blocked=new Set(opts.history?past:[]);
-            const plays=opts.weight||opts.played?await history():[];
-            if((opts.weight||opts.played)&&!plays.length) throw Error('Нет истории. Выбери «Избранное» и отключи фильтр прослушиваний.');
-            if(opts.played) plays.slice(0,50).forEach(t=>blocked.add(t.uri));
-            tracks=await pick(likes,async name=>{
+            chosen={...opts};
+            if(mode==='lost')Object.assign(chosen,{p:100,forgot:true,recent:false,weight:0});
+            if(mode==='spin')Object.assign(chosen,{roulette:true,recent:false});
+            const info=await prepared(chosen,name=>{
               if (!box.isConnected) throw Error('Подбор отменён');
               msg.textContent='Ищу песни · '+name;
-              if(!standalone) await new Promise(r=>setTimeout(r,220));
-              return findTracks(name);
-            },opts,blocked,plays);
+            });
+            tracks=info.tracks;
+            const {likes,brain}=info;
             const known=new Set(likes.map(t=>t.uri));
             for(const t of tracks){
               const li=document.createElement('li');
               li.dataset.kind=known.has(t.uri)?'Любимое':'Новое';
-              li.textContent=t.artists[0].name+' — '+t.name;
+              const details=document.createElement('details'),title=document.createElement('summary');
+              title.textContent=t.artists[0].name+' — '+t.name;
+              const times=info.history.slice(0,100).filter(x=>artist(x)===artist(t)).length;
+              const why=[known.has(t.uri)?'Из избранного':'Другая песня исполнителя',chosen.must.includes(artist(t))?'Обязательный исполнитель':'',chosen.forgot?'Нет в доступной недавней истории':'',chosen.roulette?'Случайный выбор':'',times?'В истории у исполнителя: '+times:'',brain[t.uri]?.vote?'Учтена оценка':'',brain[t.uri]?.full?'Дослушиваний: '+brain[t.uri].full:''].filter(Boolean);
+              details.append(title,why.join(' · '));li.append(details);details.style.flex='1';
+              const votes=[];
+              for(const [label,v] of [['+ ',1],['−',-1]]){
+                const button=document.createElement('button');button.className='vote';button.textContent=label;
+                button.title=v>0?'Больше таких':'Реже предлагать';button.setAttribute('aria-label',button.title);
+                button.setAttribute('aria-pressed',brain[t.uri]?.vote===v);
+                button.onclick=()=>{
+                  const value=read('.brain')[t.uri]?.vote===v?0:v;
+                  learn(t,'vote',value);votes.forEach(([b,n])=>b.setAttribute('aria-pressed',n===value));
+                };
+                votes.push([button,v]);li.append(button);
+              }
               list.append(li);
             }
-            msg.textContent='Готово · '+tracks.length+' треков. В избранном доступно '+likes.length+'.';
+            msg.textContent=(chosen.forgot?'Забытые любимые':chosen.roulette?'Рулетка':'Готово')+' · '+tracks.length+' треков. Нажми на название, чтобы узнать причину.';
           }
           if(save && box.isConnected){
             if(standalone){
@@ -455,6 +709,13 @@
             const uris=tracks.map(t=>t.uri);
             await PlaylistAPI.add(uri,uris,{before:'start'});
             pending=null;
+            if(chosen.days){
+              try{
+                const entries=(await PlaylistAPI.getContents(uri,{limit:100})).items;
+                if(entries.length!==uris.length||entries.some((x,i)=>!x.uid||(x.uri||x.track?.uri)!==uris[i]))throw Error();
+                write('.job',{uri,days:chosen.days,next:Date.now()+chosen.days*day,ids:entries.map(x=>x.uid),options:chosen});
+              }catch{S.showNotification('Плейлист готов, расписание не подключено. Проверь доступ к песням.',true);}
+            }
             localStorage.setItem(key+'.past',JSON.stringify([...new Set([...past,...uris])]));
             tracks=null;
             if(box.isConnected) S.PopupModal.hide();
@@ -470,8 +731,10 @@
         }
       }
       $('#preview').onclick=()=>run(false);
+      $('#spin').onclick=()=>run(false,'spin');
+      $('#lost').onclick=()=>run(false,'lost');
       $('#save').onclick=()=>run(true);
-      S.PopupModal.display({title:'Mix by CODEXSAF · 1.1',content:box});
+      S.PopupModal.display({title:'Mix by CODEXSAF · 1.2',content:box});
     }
   }
   init();

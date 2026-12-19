@@ -1,4 +1,3 @@
 @echo off
 cd /d "%~dp0"
-python Tolik.py
-if errorlevel 1 pause
+start "" pythonw "%~dp0Tolik.py"

@@ -1,0 +1,9 @@
+{
+  "name": "Mix by CODEXSAF",
+  "description": "Blend Liked Songs with other tracks by favorite artists. Preview the mix, adjust the ratio and save a private playlist. Russian UI.",
+  "authors": [{"name": "CODEXSAF"}],
+  "main": "mix.js",
+  "preview": "preview.png",
+  "readme": "README.md",
+  "tags": ["playlist", "mix", "liked songs", "discovery"]
+}

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Mix by CODEXSAF · Локальная версия</title>
+<style>
+body{color:#faf7ff;background:radial-gradient(ellipse at top left,#30243d,transparent 65%),#121116;min-height:100vh;margin:0;font:16px/1.5 system-ui}
+main{max-width:530px;margin:auto;padding:5vh 16px}
+h1{font-size:42px;letter-spacing:-2px;line-height:1.1;margin:0}
+h1 small{font-size:15px;letter-spacing:0;color:#ccadff}
+p{color:#ddd5e7;font-size:14px}
+#drop{margin-top:24px;padding:24px;background:#282331;border-radius:20px}
+#choose{display:inline-block;background:#cab2ff;color:#1c1027;padding:12px 18px;font-weight:bold;border-radius:24px;cursor:pointer}
+#choose:focus-within{outline:2px solid white}
+#files{position:absolute;width:1px;height:1px;opacity:0}
+#content{margin-top:18px}
+#content .mix-panel{max-height:none;overflow:visible}
+#content .actions{position:static}
+a{color:#ccadff}
+</style>
+<main><h1>Mix <small>by CODEXSAF · 1.1</small></h1>
+<div id="drop">
+<p id="intro">Распакуй архив Spotify. Выбери вместе файлы истории StreamingHistory или Streaming_History_Audio и, если есть, YourLibrary.json. Данные обрабатываются в браузере.</p>
+<label id="choose">Выбрать JSON<input id="files" type="file" accept=".json" multiple></label>
+<p id="result" role="status">Для аналитики нужны даты. Для подбора используются только песни из файлов. Список можно скачать в TXT.</p>
+</div><div id="content"></div>
+<p>Период считается от текущего времени. Архив Spotify может не включать самые свежие прослушивания. Данные из файлов исчезнут при закрытии страницы. Настройки и история составленных списков остаются в браузере.</p>
+</main>
+<script>
+const result=document.querySelector('#result'),content=document.querySelector('#content');
+const local={events:[],likes:[],save(tracks){
+  const body=tracks.map(t=>t.artists[0].name+' — '+t.name+(/^spotify:track:[A-Za-z0-9]{22}$/.test(t.uri)?' https://open.spotify.com/track/'+t.uri.split(':')[2]:'')).join('\n');
+  const a=document.createElement('a');
+  a.download='Mix.txt';a.href=URL.createObjectURL(new Blob([body],{type:'text/plain;charset=utf-8'}));
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+}};
+const makeTrack=r=>{
+  const name=r.master_metadata_track_name||r.trackName||r.track?.name||r.track||r.name;
+  const band=r.master_metadata_album_artist_name||r.artistName||r.artist||r.track?.artists?.[0]?.name||r.artists?.[0]?.name;
+  if(typeof name!=='string'||typeof band!=='string'||!name||!band)return;
+  const id=r.spotify_track_uri||r.track?.uri||r.uri;
+  const key=(band+' / '+name).toLowerCase();
+  return {key,name,artists:[{name:band}],uri:id||'spotify:track:local-'+encodeURIComponent(key),
+    genre:typeof r.genre==='string'?r.genre:null,language:typeof r.language==='string'?r.language:null};
+};
+document.querySelector('#files').onchange=async e=>{
+  try{
+    const likes=[],events=[],ids=new Map(),seen=new Set();
+    for(const f of e.target.files){
+      const data=JSON.parse(await f.text());
+      if(Array.isArray(data.tracks))for(const r of data.tracks){
+        const t=makeTrack(r);if(t)likes.push(t);
+      }
+      for(const row of Array.isArray(data)?data:data.items||[]){
+        const t=makeTrack(row);
+        const at=Date.parse(row.ts||row.played_at||(row.endTime?row.endTime.replace(' ','T')+'Z':''));
+        if(!t||!Number.isFinite(at)||Number(row.ms_played??row.msPlayed??30000)<30000)continue;
+        const k=t.uri+'|'+at;if(seen.has(k))continue;
+        seen.add(k);events.push({...t,at});
+      }
+    }
+    if(!events.length&&!likes.length)throw Error('Нет подходящих записей. Проверь тип файлов.');
+    for(const t of [...likes,...events])if(!t.uri.startsWith('spotify:track:local-'))ids.set(t.key,t.uri);
+    for(const t of [...likes,...events])if(t.uri.startsWith('spotify:track:local-'))t.uri=ids.get(t.key)||t.uri;
+    local.events=events.sort((a,b)=>b.at-a.at);local.likes=likes;
+    document.querySelector('#intro').hidden=true;
+    result.textContent='Прослушиваний: '+events.length+' · Избранное: '+likes.length+(events.length?' · Последнее: '+new Date(local.events[0].at).toLocaleDateString('ru'):'');
+    window.openMix();
+    if(!likes.length){content.querySelector('[data-p="0"]').click();content.querySelector('[data-w="100"]').click();}
+    if(!events.length){content.querySelector('[data-p="100"]').click();content.querySelector('[data-w="0"]').click();}
+  }catch(err){result.textContent='Ошибка импорта. '+err.message;}
+};
+window.Spicetify={mixFile:local,Topbar:{Button:class{constructor(n,i,f){window.openMix=f}}},
+  Platform:{LibraryAPI:{getTracks:async()=>({items:local.likes})}},CosmosAsync:{},
+  showNotification:s=>result.textContent=s,PopupModal:{display:({content:panel})=>content.replaceChildren(panel)}};
+/* MIX_SOURCE */
+</script></html>

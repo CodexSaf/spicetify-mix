@@ -1,6 +1,6 @@
 {
   "name": "Mix by CODEXSAF",
-  "description": "Blend Liked Songs with other tracks by favorite artists. Preview the mix, adjust the ratio and save a private playlist. Russian UI.",
+  "description": "Mix 1.1 • Build playlists from your last 100 plays and Liked Songs. Explore local listening stats for 24 hours, 7 or 14 days. Russian UI.",
   "authors": [{"name": "CODEXSAF"}],
   "main": "mix.js",
   "preview": "preview.png",

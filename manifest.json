@@ -1,6 +1,6 @@
 {
   "name": "Mix by CODEXSAF",
-  "description": "Mix 1.2 • Music DNA, friend compatibility, playlist roulette, listening stats and personalized playlists from your last 100 plays. Russian UI.",
+  "description": "Mix 1.3 • Music DNA, friend compatibility, playlist roulette, listening stats and personalized playlists from your last 100 plays. Russian UI.",
   "authors": [{"name": "CODEXSAF"}],
   "main": "mix.js",
   "preview": "preview.png",

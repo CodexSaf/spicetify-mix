@@ -1,6 +1,16 @@
 # Mix by CODEXSAF
 
-**[Скачать Mix 1.2 без Spicetify — один HTML-файл](https://github.com/CodexSaf/spicetify-mix/releases/download/v1.2.0/Mix.html)** · [Все загрузки](https://github.com/CodexSaf/spicetify-mix/releases/tag/v1.2.0) · [Резервная ссылка](https://github.com/CodexSaf/spicetify-mix/raw/refs/heads/main/Mix.html)
+### 1 · Отдельно, без Spicetify
+
+**[Скачать Mix для Windows](https://github.com/CodexSaf/spicetify-mix/releases/download/v1.3.0/Mix-Windows.exe)** · [Открыть в браузере — скачать HTML](https://github.com/CodexSaf/spicetify-mix/releases/download/v1.3.0/Mix.html)
+
+Запусти файл и выбери распакованные JSON из [архива Spotify](https://www.spotify.com/account/privacy/). Аналитика, DNA и подбор работают локально по файлам. Результат можно сохранить списком ссылок. EXE без цифровой подписи открывает встроенный HTML в отдельном окне Edge или в браузере по умолчанию. Сборка из исходников — build-windows.cmd на Windows x64 с Node.js и .NET Framework 4.x.
+
+### 2 · Внутри Spotify
+
+**[Скачать расширение mix.js](https://github.com/CodexSaf/spicetify-mix/releases/download/v1.3.0/mix.js)** · [Все загрузки](https://github.com/CodexSaf/spicetify-mix/releases/latest)
+
+Установи Mix by CODEXSAF через Spicetify Marketplace или вручную по инструкции ниже. Автооткрытие можно отключить во вкладке «Вкус». Кнопка с волной остаётся в верхней панели.
 
 Собирай плейлисты по любимым песням и последним 100 прослушиваниям. Сравнивай музыкальный вкус с друзьями и смотри, кто звучал чаще за сутки, неделю и две недели.
 

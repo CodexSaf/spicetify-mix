@@ -1,4 +1,4 @@
-// Mix by CODEXSAF 1.2.0
+// Mix by CODEXSAF 1.3.0
 (() => {
   const shuffle = list => {
     const out = [...list];
@@ -252,6 +252,11 @@
       return rows.slice(0,100);
     }
     const icon='<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 32 32" fill="none" stroke-width="4" stroke-linecap="round"><path stroke="#bca3ff" d="M4 13v6M10 6v20M16 11v10"/><path stroke="#ff976f" d="M22 4v24M28 12v8"/></svg>';
+    const autoKey=()=>prefix()+'.autoOpen';
+    let opened=false;
+    if(!standalone) setTimeout(()=>{
+      if(!opened && localStorage.getItem(autoKey())!=='0' && !document.querySelector('.mix-panel')) open();
+    },4500);
     new S.Topbar.Button('Mix · Подбор музыки',icon,open);
     async function findTracks(name) {
       if(standalone) return standalone.events.filter(t=>artist(t)===name.toLowerCase());
@@ -329,6 +334,7 @@
     }
     if(!standalone)setInterval(scheduled,60000);
     function open() {
+      opened=true;
       if(active) return S.showNotification('Mix уже работает. Дождись завершения.');
       const box=document.createElement('div');
       box.className='mix-panel';
@@ -509,7 +515,7 @@
         <strong>Обязательные исполнители</strong><textarea id="must" rows="2" placeholder="По одному имени на строку"></textarea>
         <strong>Чёрный список</strong><textarea id="avoid" rows="3" placeholder="Артист, трек, URI или известный жанр"></textarea>
         <p>Каждое значение с новой строки. Совпадение по полному названию. Чёрный список важнее.</p>
-        <div id="schedule"><strong>Следующий новый плейлист</strong><select id="days"><option value="0">Без расписания</option><option value="1">Каждый день</option><option value="7">Раз в неделю</option><option value="14">Раз в две недели</option></select>
+        <div id="schedule"><label>Открывать Mix при запуске Spotify<input type="checkbox" id="autoMix"></label><strong>Следующий новый плейлист</strong><select id="days"><option value="0">Без расписания</option><option value="1">Каждый день</option><option value="7">Раз в неделю</option><option value="14">Раз в две недели</option></select>
         <p>Обновление при открытом Spotify заменяет песни Mix в последнем созданном по расписанию плейлисте. Сохраняет добавленные вручную песни. Одно расписание на аккаунт.</p>
         <p id="job"></p><button id="stop">Остановить расписание</button></div>
         <p id="learned"></p><button id="forget">Сбросить обучение</button>`;
@@ -529,6 +535,8 @@
         $('#experiment').value=opts.experiment;
         $('#percent').textContent=opts.experiment+'%';
         $('#experiment').oninput=e=>{opts.experiment=+e.target.value;$('#percent').textContent=opts.experiment+'%';update();};
+        $('#autoMix').checked=localStorage.getItem(autoKey())!=='0';
+        $('#autoMix').onchange=e=>localStorage.setItem(autoKey(),e.target.checked?'1':'0');
         $('#schedule').hidden=!!standalone;$('#days').value=opts.days;
         $('#days').onchange=e=>{opts.days=+e.target.value;update();};
         const job=read('.job',null);
@@ -734,7 +742,7 @@
       $('#spin').onclick=()=>run(false,'spin');
       $('#lost').onclick=()=>run(false,'lost');
       $('#save').onclick=()=>run(true);
-      S.PopupModal.display({title:'Mix by CODEXSAF · 1.2',content:box});
+      S.PopupModal.display({title:'Mix by CODEXSAF · 1.3',content:box});
     }
   }
   init();
